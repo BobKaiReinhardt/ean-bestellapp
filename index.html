@@ -94,6 +94,7 @@
 
 <script>
 let articles = [], cart = [], found = null;
+let kdnr = "";
 let stream = null, rafId = 0, lastScan = { ean: "", t: 0 };
 const $ = id => document.getElementById(id);
 
@@ -177,9 +178,11 @@ async function parseXlsx(buf) {
   if (!sh) throw new Error("Arbeitsblatt nicht gefunden");
   const xml = await inflateRaw(sh);
   const out = [], rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
-  let m;
+  let m, first = true;
   while ((m = rowRe.exec(xml))) {
     const c = parseSheetXml(m[1], shared);
+    if (first && c.N) kdnr = c.N.trim();
+    first = false;
     const ean = (c.J || "").replace(/\.0+$/, "").trim();
     if (!ean) continue;
     out.push({ nr: (c.A || "").trim(), name: (c.B || "").trim() || (c.A || "").trim(), ean });
@@ -192,6 +195,7 @@ function parseCsv(text) {
   const out = [];
   for (const line of lines) {
     const c = line.split(sep).map(s => s.replace(/^"|"$/g, "").trim());
+    if (!kdnr && c[13]) kdnr = c[13];
     if (!/^\d+$/.test(c[9] || "")) continue;
     out.push({ nr: c[0] || "", name: c[1] || c[0], ean: c[9] });
   }
@@ -208,6 +212,7 @@ $("file").addEventListener("change", async e => {
     else throw new Error("Nur .xlsx oder .csv unterstützt");
     if (!list.length) throw new Error("Keine Zeilen mit EAN in Spalte J gefunden");
     articles = list;
+    if (kdnr) $("mailSubject").value = kdnr + " Bestellung";
     $("status").textContent = list.length + " Artikel geladen aus \u201E" + f.name + "\u201C.";
     $("badges").innerHTML = '<span class="badge">' + list.length + ' Artikel</span>' +
       '<span class="badge">A: Art.-Nr. · B: Bezeichnung · J: EAN</span>' +
@@ -310,12 +315,27 @@ function renderCart() {
 $("mailBtn").addEventListener("click", () => {
   // Excel-Datei erzeugen und herunterladen, danach Mailprogramm öffnen
   downloadXlsx();
-  const lines = cart.map(c => c.nr + "\t" + c.name + "\t" + c.ean + "\t" + c.qty + " Stück");
-  const body = encodeURIComponent("Bestellliste\n\nArtikelnummer\tBezeichnung\tEAN\tMenge\n"
-    + lines.join("\n")
-    + "\n\nGesamtpositionen: " + cart.length
-    + ", Gesamtmenge: " + cart.reduce((s, c) => s + c.qty, 0)
-    + "\n\nHinweis: Die Excel-Datei bestellung.xlsx wurde soeben im Download-Ordner gespeichert – bitte sie an diese Mail anhaengen.");
+  const total = cart.reduce((s, c) => s + c.qty, 0);
+  const pad = (s, n) => {    s = String(s ?? "");
+    return s.length >= n ? s.slice(0, n) : s + " ".repeat(n - s.length);
+  };
+  const nrW = Math.max(10, ...cart.map(c => c.nr.length));
+  const meW = 5;
+  const lines = cart.map((c, i) =>
+    pad("  " + (i + 1) + ". " + c.nr, nrW + 6) +
+    pad(c.qty + "x", meW + 2) + "  " + c.name +
+    "\n" + " ".repeat(nrW + 6) + " ".repeat(meW + 2) + "  EAN: " + c.ean);
+  const body = encodeURIComponent(
+    "BESTELLUNG\n" +
+    "========================================\n\n" +
+    lines.join("\n----------------------------------------\n") +
+    "\n----------------------------------------\n" +
+    "Positionen: " + cart.length + "\n" +
+    "Datum: " + new Date().toLocaleDateString("de-DE") + "\n" +
+    "\n========================================\n" +
+    "Die Excel-Datei bestellung.xlsx liegt im Download-Ordner\n" +
+    "und sollte angehaengt werden.\n" +
+    "========================================");
   const to = $("mailTo").value ? encodeURIComponent($("mailTo").value) : "";
   setTimeout(() => {
     window.location.href = "mailto:" + to + "?subject=" + encodeURIComponent($("mailSubject").value) + "&body=" + body;
