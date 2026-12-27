@@ -97,8 +97,18 @@ let articles = [], cart = [], found = null;
 let stream = null, rafId = 0, lastScan = { ean: "", t: 0 };
 const $ = id => document.getElementById(id);
 
-const norm = e => (e || "").toString().replace(/^0+(?=\d)/, "").trim();
-const lookup = ean => articles.find(a => norm(a.ean) === norm(ean)) || null;
+const norm = e => (e || "").toString().replace(/[\s.]/g, "").replace(/^0+(?=\d)/, "").toLowerCase();
+const lookup = q => {
+  const s = (q || "").trim();
+  if (!s) return null;
+  // exakte EAN-Suche (führende Nullen egal)
+  let hit = articles.find(a => norm(a.ean) === norm(s));
+  // sonst: Artikelnummer (führende Nullen egal)
+  if (!hit) hit = articles.find(a => norm(a.nr) === norm(s));
+  // sonst: Bezeichnung enthält den Suchtext
+  if (!hit) hit = articles.find(a => a.name.toLowerCase().includes(s.toLowerCase()));
+  return hit || null;
+};
 
 // ---------- XLSX ----------
 async function inflateRaw(data) {
@@ -200,7 +210,13 @@ $("file").addEventListener("change", async e => {
     articles = list;
     $("status").textContent = list.length + " Artikel geladen aus \u201E" + f.name + "\u201C.";
     $("badges").innerHTML = '<span class="badge">' + list.length + ' Artikel</span>' +
-      '<span class="badge">A: Art.-Nr. · B: Bezeichnung · J: EAN</span>';
+      '<span class="badge">A: Art.-Nr. · B: Bezeichnung · J: EAN</span>' +
+      '<span class="badge" style="background:#fef3c7;color:#92400e;cursor:pointer" id="checkBtn">Erste 5 Artikel prüfen</span>';
+    $("checkBtn").onclick = () => {
+      $("status").textContent = "Beispiel-EANs aus der Liste: " +
+        list.slice(0, 5).map(a => a.ean).join(" · ") +
+        "  —  Tippe eine davon ins Suchfeld, um die Suche zu testen.";
+    };
     $("camBtn").disabled = false;
   } catch (err) {
     $("status").textContent = "Fehler beim Lesen: " + err.message;
