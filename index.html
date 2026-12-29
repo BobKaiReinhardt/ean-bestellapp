@@ -81,8 +81,7 @@
     <div id="orderBox" style="display:none">
       <hr>
       <label>Empfänger-E-Mail</label>
-      <input id="mailTo" type="email" placeholder="bestellung@firma.de">
-      <label style="margin-top:8px">Betreff</label>
+      <input id="mailTo" type="email" placeholder="bestellung@firma.de">      <label style="margin-top:8px">Betreff</label>
       <input id="mailSubject" value="Bestellung">
       <div class="row" style="margin-top:10px">
         <button class="primary" style="flex:1" id="mailBtn">Bestellung als Excel + Mail</button>
@@ -98,6 +97,9 @@ let articles = [], cart = [], found = null;
 let kdnr = "";
 let stream = null, rafId = 0, lastScan = { ean: "", t: 0 };
 const $ = id => document.getElementById(id);
+const DEFAULT_MAIL = "kai-reinhardt@ssk-schmid.de";
+try { $("mailTo").value = localStorage.getItem("sskMail") || DEFAULT_MAIL; }
+catch (e) { $("mailTo").value = DEFAULT_MAIL; }
 
 const norm = e => (e || "").toString().replace(/[\s.]/g, "").replace(/^0+(?=\d)/, "").toLowerCase();
 const lookup = q => {
@@ -203,6 +205,39 @@ function parseCsv(text) {
   return out;
 }
 
+function applyArticles(list, name, restored) {
+  articles = list;
+  if (kdnr) $("mailSubject").value = kdnr + " Bestellung";
+  $("status").textContent = list.length + " Artikel " +
+    (restored ? "aus dem Speicher geladen (" + name + ")." : "geladen aus \u201E" + name + "\u201C.") +
+    " Neue Datei hochladen, um die Liste zu ersetzen.";
+  $("badges").innerHTML = '<span class="badge">' + list.length + ' Artikel</span>' +
+    '<span class="badge">A: Art.-Nr. · B: Bezeichnung · J: EAN</span>' +
+    '<span class="badge" style="background:#fee2e2;color:#991b1b;cursor:pointer" id="delBtn">Liste löschen</span>' +
+    '<span class="badge" style="background:#fef3c7;color:#92400e;cursor:pointer" id="checkBtn">Erste 5 Artikel prüfen</span>';
+  $("delBtn").onclick = () => {
+    articles = []; kdnr = ""; $("mailSubject").value = "Bestellung";
+    try { localStorage.removeItem("sskArticles"); } catch (e) {}
+    $("status").textContent = "Gespeicherte Artikelliste gelöscht. Bitte neue Datei hochladen.";
+    $("badges").innerHTML = ""; $("camBtn").disabled = true;
+  };
+  $("checkBtn").onclick = () => {
+    $("status").textContent = "Beispiel-EANs aus der Liste: " +
+      list.slice(0, 5).map(a => a.ean).join(" · ") +
+      "  —  Tippe eine davon ins Suchfeld, um die Suche zu testen.";
+  };
+  $("camBtn").disabled = false;
+}
+
+// Gespeicherte Liste beim Start wiederherstellen
+try {
+  const saved = JSON.parse(localStorage.getItem("sskArticles") || "null");
+  if (saved && Array.isArray(saved.list) && saved.list.length) {
+    kdnr = saved.kdnr || "";
+    applyArticles(saved.list, saved.name || "Artikelliste", true);
+  }
+} catch (e) {}
+
 $("file").addEventListener("change", async e => {
   const f = e.target.files[0];
   if (!f) return;
@@ -212,18 +247,9 @@ $("file").addEventListener("change", async e => {
     else if (f.name.toLowerCase().endsWith(".csv")) list = parseCsv(await f.text());
     else throw new Error("Nur .xlsx oder .csv unterstützt");
     if (!list.length) throw new Error("Keine Zeilen mit EAN in Spalte J gefunden");
-    articles = list;
-    if (kdnr) $("mailSubject").value = kdnr + " Bestellung";
-    $("status").textContent = list.length + " Artikel geladen aus \u201E" + f.name + "\u201C.";
-    $("badges").innerHTML = '<span class="badge">' + list.length + ' Artikel</span>' +
-      '<span class="badge">A: Art.-Nr. · B: Bezeichnung · J: EAN</span>' +
-      '<span class="badge" style="background:#fef3c7;color:#92400e;cursor:pointer" id="checkBtn">Erste 5 Artikel prüfen</span>';
-    $("checkBtn").onclick = () => {
-      $("status").textContent = "Beispiel-EANs aus der Liste: " +
-        list.slice(0, 5).map(a => a.ean).join(" · ") +
-        "  —  Tippe eine davon ins Suchfeld, um die Suche zu testen.";
-    };
-    $("camBtn").disabled = false;
+    kdnr = kdnr || "";
+    applyArticles(list, f.name, false);
+    try { localStorage.setItem("sskArticles", JSON.stringify({ list, kdnr, name: f.name })); } catch (e) {}
   } catch (err) {
     $("status").textContent = "Fehler beim Lesen: " + err.message;
   }
@@ -314,6 +340,8 @@ function renderCart() {
   $("orderBox").style.display = cart.length ? "block" : "none";
 }
 $("mailBtn").addEventListener("click", () => {
+  // zuletzt verwendete Adresse merken
+  try { localStorage.setItem("sskMail", $("mailTo").value.trim() || DEFAULT_MAIL); } catch (e) {}
   // Excel-Datei erzeugen und herunterladen, danach Mailprogramm öffnen
   downloadXlsx();
   const total = cart.reduce((s, c) => s + c.qty, 0);
@@ -340,6 +368,12 @@ $("mailBtn").addEventListener("click", () => {
   const to = $("mailTo").value ? encodeURIComponent($("mailTo").value) : "";
   setTimeout(() => {
     window.location.href = "mailto:" + to + "?subject=" + encodeURIComponent($("mailSubject").value) + "&body=" + body;
+    // Bestellliste nach dem Oeffnen der Mail leeren
+    setTimeout(() => {
+      cart = [];
+      renderCart();
+      $("status").textContent = "Bestellung uebergeben. Die Bestellliste wurde geleert.";
+    }, 1000);
   }, 400);
 });
 // ---------- XLSX-Erzeugung (ZIP, Methode 0 = unkomprimiert) ----------
